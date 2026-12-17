@@ -18,6 +18,16 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Restore permanent signing key
+        env:
+          BEACON_KEYSTORE_B64: ${{ secrets.BEACON_KEYSTORE_B64 }}
+        run: |
+          test -n "$BEACON_KEYSTORE_B64"
+          mkdir -p "$HOME/.android"
+          umask 077
+          printf '%s' "$BEACON_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+
       - name: Test and build APK
         working-directory: .github/BLEBeaconDetector
         run: |
@@ -27,9 +37,16 @@ jobs:
       - name: Prepare APK
         run: |
           mkdir -p dist
-          cp .github/BLEBeaconDetector/app/build/outputs/apk/debug/app-debug.apk dist/BLEBeaconDetector_v1.2_PL.apk
+          cp .github/BLEBeaconDetector/app/build/outputs/apk/debug/app-debug.apk dist/BLEBeaconDetector_v1.3_PL.apk
+
+      - name: Verify APK certificate
+        run: |
+          expected=$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          actual=$("$signer" verify --print-certs dist/BLEBeaconDetector_v1.3_PL.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "${actual,,}" = "$expected"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BLEBeaconDetector_v1.2_PL
+          name: BLEBeaconDetector_v1.3_PL
           path: dist/
