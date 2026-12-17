@@ -4,9 +4,10 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.PendingIntent
+import android.net.Uri
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
-import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -27,7 +28,13 @@ class BeaconScanService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val tracker = PresenceTracker()
     private var scanner: BluetoothLeScanner? = null
-    private var callback: ScanCallback? = null
+    private var scanIntent: PendingIntent? = null
+    private var scanToken: String? = null
+    private var rawPackets = 0
+    private var stalePackets = 0
+    private var deliveries = 0
+    private var maxDeliveryDelay = 0L
+    private var scanIsDiscovery = false
     private var running = false
     private var scanning = false
     private var scanStarted = 0L
@@ -55,6 +62,13 @@ class BeaconScanService : Service() {
     private val power by lazy { getSystemService(POWER_SERVICE) as PowerManager }
     private val manager by lazy { getSystemService(BLUETOOTH_SERVICE) as BluetoothManager }
     private val key: String? get() = selectedUuid?.let { "$it|$selectedMajor|$selectedMinor" }
+    companion object {
+        private var active: BeaconScanService? = null
+        internal fun deliver(intent: Intent) {
+            active?.receiveScan(intent)
+        }
+    }
+
     private fun now() = SystemClock.elapsedRealtime()
     private fun gap() = if (fast) 5_000L else 20_000L
     private fun log(message: String) = BeaconDiagnostics.log(this, message)
@@ -75,7 +89,8 @@ class BeaconScanService : Service() {
         } catch (e: Exception) { log("WAKE_LOCK: ${e.javaClass.simpleName}") }
         running = true
         tracker.reset(now())
-        log("START usługi 1.2")
+        active = this
+        log("START usługi 1.3; dostarczanie=PendingIntent")
         handler.post(tick)
     }
 
@@ -106,8 +121,10 @@ class BeaconScanService : Service() {
             log("WYBÓR ${key ?: "brak"}")
         }
         if (intent?.action == "DISCOVERY_SCAN") discoveringUntil = time + 30_000L
+        else if (oldKey != key && key != null) discoveringUntil = 0L
         log("USTAWIENIA wejście=${enterMs / 1000}s wyjście=${exitMs / 1000}s szybkie=$fast")
-        if (oldFast != fast && scanning) restart("zmiana trybu", time)
+        if (scanning && (oldFast != fast || oldKey != key || scanIsDiscovery != (discoveringUntil > time)))
+            restart("zmiana filtra lub trybu", time)
         else if (!scanning && nextRetry == 0L && (key != null || discoveringUntil > time)) startScan(time)
         publishSelected()
         return START_STICKY
@@ -120,6 +137,35 @@ class BeaconScanService : Service() {
     private fun bluetoothReady(): Boolean = try { permissionsOk() && manager.adapter?.isEnabled == true }
         catch (_: Exception) { false }
 
+    private fun makeIntent(token: String): Intent =
+        Intent(this, BeaconScanReceiver::class.java).apply {
+            action = "pl.janekfed.beacondetector.SCAN_RESULT"
+            data = Uri.parse("beacon-scan://result/$token")
+        }
+
+    private fun cleanupPreviousScan(localScanner: BluetoothLeScanner) {
+        val prefs = getSharedPreferences("beacon_prefs", MODE_PRIVATE)
+        val oldToken = prefs.getString("pending_scan_token", null) ?: return
+        val old = PendingIntent.getBroadcast(this, 0, makeIntent(oldToken),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_MUTABLE)
+        if (old != null) {
+            try { localScanner.stopScan(old) } catch (_: Exception) {}
+            old.cancel()
+        }
+        prefs.edit().remove("pending_scan_token").apply()
+    }
+
+    private fun buildFilter(discovery: Boolean): ScanFilter {
+        val uuid = selectedUuid
+        val payload = if (discovery || uuid == null) byteArrayOf(0x02, 0x15) else {
+            val parsed = UUID.fromString(uuid)
+            ByteBuffer.allocate(22).put(0x02.toByte()).put(0x15.toByte())
+                .putLong(parsed.mostSignificantBits).putLong(parsed.leastSignificantBits)
+                .putShort(selectedMajor.toShort()).putShort(selectedMinor.toShort()).array()
+        }
+        return ScanFilter.Builder().setManufacturerData(0x004C, payload).build()
+    }
+
     private fun startScan(time: Long) {
         if (!running || (key == null && discoveringUntil <= time)) return
         if (!bluetoothReady()) {
@@ -129,40 +175,55 @@ class BeaconScanService : Service() {
         try {
             val localScanner = manager.adapter?.bluetoothLeScanner
             if (localScanner == null) { failed("Skaner niedostępny", time); return }
-            // A non-empty hardware filter enables screen-off scanning; match selected UUID in software.
-            val filter = ScanFilter.Builder()
-                .setManufacturerData(0x004C, byteArrayOf(0x02, 0x15)).build()
+            cleanupPreviousScan(localScanner)
+            val discovery = discoveringUntil > time
+            val filter = buildFilter(discovery)
             val settings = ScanSettings.Builder()
                 .setScanMode(if (fast) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_LOW_POWER)
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .setReportDelay(0L).build()
-            val localCallback = object : ScanCallback() {
-                override fun onScanResult(callbackType: Int, result: ScanResult) {
-                    handler.post { if (callback === this && running) process(result) }
-                }
-                override fun onBatchScanResults(results: MutableList<ScanResult>) {
-                    handler.post { if (callback === this && running) results.forEach { process(it) } }
-                }
-                override fun onScanFailed(errorCode: Int) {
-                    handler.post { if (callback === this && running) failed("Kod BLE $errorCode", now()) }
-                }
-            }
+            val token = UUID.randomUUID().toString()
+            val pending = PendingIntent.getBroadcast(this, 0, makeIntent(token),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                ?: error("Nie utworzono PendingIntent")
             scanner = localScanner
-            callback = localCallback
-            localScanner.startScan(listOf(filter), settings, localCallback)
+            scanIntent = pending
+            scanToken = token
+            scanIsDiscovery = discovery
+            getSharedPreferences("beacon_prefs", MODE_PRIVATE).edit().putString("pending_scan_token", token).apply()
+            // PendingIntent carries framework-provided results to our private manifest receiver.
+            val result = localScanner.startScan(listOf(filter), settings, pending)
+            if (result != 0) { failed("Start BLE zwrócił kod $result", time); return }
             scanning = true
             scanStarted = time
             nextRetry = 0L
             error = null
             tracker.resumeObservation(time)
-            log("SKAN start tryb=${if (fast) "szybki" else "oszczędny"}")
+            log("SKAN start PendingIntent filtr=${if (discovery) "iBeacon" else "UUID/Major/Minor"} tryb=${if (fast) "szybki" else "oszczędny"}")
         } catch (e: Exception) { failed("Start skanowania: ${e.javaClass.simpleName}", time) }
     }
 
+    private fun receiveScan(intent: Intent) {
+        if (!running || !scanning || intent.data?.lastPathSegment != scanToken) return
+        val code = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, 0)
+        if (code != 0) { failed("PendingIntent BLE kod $code", now()); return }
+        val results = intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java)
+            ?: return
+        deliveries++
+        results.sortedBy { it.timestampNanos }.forEach { process(it) }
+    }
+
     private fun stopScan() {
-        val old = callback
-        callback = null
+        val old = scanIntent
+        val token = scanToken
+        scanIntent = null
+        scanToken = null
         try { if (old != null && permissionsOk()) scanner?.stopScan(old) } catch (_: Exception) {}
+        old?.cancel()
+        if (token != null) {
+            val prefs = getSharedPreferences("beacon_prefs", MODE_PRIVATE)
+            if (prefs.getString("pending_scan_token", null) == token) prefs.edit().remove("pending_scan_token").apply()
+        }
         scanner = null
         scanning = false
     }
@@ -186,12 +247,14 @@ class BeaconScanService : Service() {
     }
 
     private fun process(result: ScanResult) {
+        rawPackets++
         val bytes = result.scanRecord?.getManufacturerSpecificData(0x004C) ?: return
         if (bytes.size < 23 || bytes[0] != 0x02.toByte() || bytes[1] != 0x15.toByte()) return
         val time = now()
         val at = result.timestampNanos / 1_000_000L
-        // Discard buffered/stale observations instead of giving them a new timestamp.
-        if (at < scanStarted || at > time || time - at > 10_000L) return
+        // Delayed deliveries count at the actual reception time, never at the dispatch time.
+        maxDeliveryDelay = maxOf(maxDeliveryDelay, time - at)
+        if (at < scanStarted || at > time || time - at > exitMs) { stalePackets++; return }
         val buf = ByteBuffer.wrap(bytes, 2, 16)
         val uuid = UUID(buf.getLong(), buf.getLong()).toString()
         val major = ((bytes[18].toInt() and 255) shl 8) or (bytes[19].toInt() and 255)
@@ -225,8 +288,14 @@ class BeaconScanService : Service() {
             if (scanning && !bluetoothReady()) failed("Bluetooth wyłączony lub brak uprawnień", time)
             if (!scanning && time >= nextRetry && (key != null || discoveringUntil > time)) startScan(time)
             if (scanning && key == null && discoveringUntil <= time) stopScan()
+            if (scanning && key != null && scanIsDiscovery && discoveringUntil <= time) restart("koniec wyszukiwania", time)
             if (scanning && key != null) {
-                val transition = tracker.evaluate(time, enterMs, exitMs, gap())
+                // Retry a silent scan once before the ordinary loss timeout; preserve real evidence.
+                val silence = time - maxOf(lastAny, scanStarted)
+                if (silence >= 40_000L && time - lastRestart >= 120_000L) {
+                    restart("brak dostarczonych pakietów przez 40 s", time)
+                }
+                val transition = if (scanning) tracker.evaluate(time, enterMs, exitMs, gap()) else null
                 if (transition != null) {
                     val action = if (transition == PresenceTracker.State.PRESENT) "BEACON_VISIBLE" else "BEACON_LOST"
                     log("STAN $action; ostatni pakiet=${tracker.lastSeen?.let { (time - it) / 1000 }}s; RSSI=$lastRssi")
@@ -242,16 +311,16 @@ class BeaconScanService : Service() {
                     }
                 }
                 publishSelected()
-                // Recover a stalled scanner, but avoid the original 30 s restart loop.
-                if (time - maxOf(lastAny, scanStarted) >= 120_000L && time - lastRestart >= 120_000L) {
-                    restart("brak jakichkolwiek pakietów iBeacon przez 120 s", time)
-                }
             }
             if (time - lastSummary >= 30_000L) {
                 lastSummary = time
-                log("DIAG skan=$scanning ekran=$interactive pakiety=$packets wybrany=$selectedPackets wiek=${tracker.lastSeen?.let { (time - it) / 1000 }}s RSSI=$lastRssi stan=${tracker.state} błąd=${error ?: "-"}")
+                log("DIAG skan=$scanning ekran=$interactive dostawy=$deliveries surowe=$rawPackets odrzucone=$stalePackets opóźnienieMax=${maxDeliveryDelay}ms pakiety=$packets wybrany=$selectedPackets wiek=${tracker.lastSeen?.let { (time - it) / 1000 }}s RSSI=$lastRssi stan=${tracker.state} błąd=${error ?: "-"}")
                 packets = 0
                 selectedPackets = 0
+                rawPackets = 0
+                stalePackets = 0
+                deliveries = 0
+                maxDeliveryDelay = 0L
             }
             handler.postDelayed(this, 1_000L)
         }
@@ -286,6 +355,7 @@ class BeaconScanService : Service() {
 
     override fun onDestroy() {
         running = false
+        if (active === this) active = null
         handler.removeCallbacksAndMessages(null)
         stopScan()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}

@@ -15,8 +15,8 @@ android {
         applicationId = "pl.janekfed.beacondetector"
         minSdk = 33
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2-PL"
+        versionCode = 4
+        versionName = "1.3-PL"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
