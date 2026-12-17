@@ -25,26 +25,26 @@ jobs:
           test -n "$BEACON_KEYSTORE_B64"
           mkdir -p "$HOME/.android"
           umask 077
-          printf '%s' "$BEACON_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          printf '%s' "$BEACON_KEYSTORE_B64" | base64 --decode > "$HOME/.android/beacon.keystore"
 
       - name: Test and build APK
         working-directory: .github/BLEBeaconDetector
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
 
-      - name: Prepare APK
+      - name: Sign APK
         run: |
           mkdir -p dist
-          cp .github/BLEBeaconDetector/app/build/outputs/apk/debug/app-debug.apk dist/BLEBeaconDetector_v1.3_PL.apk
-
-      - name: Verify APK certificate
-        run: |
-          expected=$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
           signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          actual=$("$signer" verify --print-certs dist/BLEBeaconDetector_v1.3_PL.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          test "${actual,,}" = "$expected"
+          "$signer" sign \
+            --ks "$HOME/.android/beacon.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out dist/BLEBeaconDetector_v1.3_PL.apk \
+            .github/BLEBeaconDetector/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$signer" verify --verbose --print-certs dist/BLEBeaconDetector_v1.3_PL.apk
 
       - uses: actions/upload-artifact@v4
         with:
