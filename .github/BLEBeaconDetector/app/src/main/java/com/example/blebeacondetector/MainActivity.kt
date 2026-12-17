@@ -34,7 +34,8 @@ data class BeaconInfo(
     val minor: Int,
     val rssi: Int,
     val lastSeen: Long,
-    val visible: Boolean
+    val visible: Boolean,
+    val status: String
 ) {
     val key: String
         get() = "$uuid|$major|$minor"
@@ -45,12 +46,14 @@ class MainActivity : ComponentActivity() {
     private val beacons = mutableStateListOf<BeaconInfo>()
     private var selectedBeaconKey by mutableStateOf<String?>(null)
     private var enterToleranceSeconds by mutableStateOf("1")
-    private var exitToleranceSeconds by mutableStateOf("30")
-    private var notificationsEnabled by mutableStateOf(true)
+    private var exitToleranceSeconds by mutableStateOf("60")
+    private var notificationsEnabled by mutableStateOf(false)
     private var lowLatencyScanEnabled by mutableStateOf(true)
     private var showDiscovery by mutableStateOf(false)
     private var discoveryStartedAt by mutableLongStateOf(0L)
     private var monitoringRequested by mutableStateOf(false)
+    private var showLog by mutableStateOf(false)
+    private var logText by mutableStateOf("")
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -74,7 +77,8 @@ class MainActivity : ComponentActivity() {
 
             val visible = intent.getBooleanExtra("visible", false)
 
-            val beacon = BeaconInfo(uuid, major, minor, rssi, lastSeen, visible)
+            val status = intent.getStringExtra("status") ?: if (visible) "PRESENT" else "WAITING"
+            val beacon = BeaconInfo(uuid, major, minor, rssi, lastSeen, visible, status)
             val index = beacons.indexOfFirst { it.key == beacon.key }
 
             if (index >= 0) {
@@ -109,6 +113,38 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Text("Detektor Beacon BLE", style = MaterialTheme.typography.headlineSmall)
                         SelectedBeaconStatus(selectedBeaconKey, selected, monitoringRequested)
+                        OutlinedButton(onClick = {
+                            logText = BeaconDiagnostics.read(this@MainActivity)
+                            showLog = true
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Dziennik diagnostyczny") }
+                        if (showLog) {
+                            AlertDialog(
+                                onDismissRequest = { showLog = false },
+                                title = { Text("Dziennik diagnostyczny") },
+                                text = {
+                                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                                        Text(logText.lineSequence().toList().takeLast(180).joinToString("\n"),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        val text = BeaconDiagnostics.read(this@MainActivity)
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, text)
+                                        }
+                                        startActivity(Intent.createChooser(share, "Udostępnij dziennik"))
+                                    }) { Text("Udostępnij") }
+                                },
+                                dismissButton = {
+                                    Row {
+                                        TextButton(onClick = { logText = BeaconDiagnostics.read(this@MainActivity) }) { Text("Odśwież") }
+                                        TextButton(onClick = { showLog = false }) { Text("Zamknij") }
+                                    }
+                                }
+                            )
+                        }
 
                         // The selected status remains above the scrollable settings/discovery area.
                         Column(
@@ -213,6 +249,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startDiscoveryScan() {
         discoveryStartedAt = System.currentTimeMillis()
+        beacons.removeAll { it.key != selectedBeaconKey }
         showDiscovery = true
         monitoringRequested = true
         val intent = Intent(this, BeaconScanService::class.java).apply {
@@ -226,7 +263,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("beacon_prefs", MODE_PRIVATE)
 
         val enterMillis = prefs.getLong("enter_tolerance_ms", 1_000L)
-        val exitMillis = prefs.getLong("exit_tolerance_ms", 30_000L)
+        val exitMillis = prefs.getLong("exit_tolerance_ms", 60_000L)
 
         enterToleranceSeconds = (enterMillis / 1000L).toString()
         exitToleranceSeconds = (exitMillis / 1000L).toString()
@@ -234,7 +271,7 @@ class MainActivity : ComponentActivity() {
 
     private fun loadNotificationSetting() {
         val prefs = getSharedPreferences("beacon_prefs", MODE_PRIVATE)
-        notificationsEnabled = prefs.getBoolean("notifications_enabled", true)
+        notificationsEnabled = prefs.getBoolean("notifications_enabled", false)
     }
 
     private fun loadScanModeSetting() {
@@ -271,6 +308,7 @@ class MainActivity : ComponentActivity() {
     private fun requestPermissions() {
         val permissions = mutableListOf<String>()
 
+        permissions += Manifest.permission.ACCESS_COARSE_LOCATION
         permissions += Manifest.permission.ACCESS_FINE_LOCATION
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -311,6 +349,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startBeaconService() {
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
         monitoringRequested = true
         ContextCompat.startForegroundService(
             this,
@@ -345,14 +385,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun SelectedBeaconStatus(key: String?, beacon: BeaconInfo?, monitoringRequested: Boolean) {
-    val confirmedVisible = key != null && beacon?.visible == true && monitoringRequested
-    val confirmedMissing = key != null && beacon?.visible == false && monitoringRequested
+    val confirmedVisible = key != null && beacon?.status == "PRESENT" && monitoringRequested
+    val confirmedMissing = key != null && beacon?.status == "ABSENT" && monitoringRequested
     val status = when {
         key == null -> "NIE WYBRANO BEACONA"
         !monitoringRequested -> "MONITOROWANIE ZATRZYMANE"
-        beacon == null -> "OCZEKIWANIE NA SYGNAŁ"
+        beacon?.status == "ERROR" -> "BŁĄD SKANOWANIA"
+        beacon?.status == "GAP" -> "CHWILOWY BRAK SYGNAŁU"
         confirmedVisible -> "W ZASIĘGU"
-        else -> "POZA ZASIĘGIEM"
+        confirmedMissing -> "POZA ZASIĘGIEM"
+        else -> "OCZEKIWANIE NA SYGNAŁ"
     }
     val dark = isSystemInDarkTheme()
     val statusColor = when {
@@ -367,7 +409,7 @@ private fun SelectedBeaconStatus(key: String?, beacon: BeaconInfo?, monitoringRe
             verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (key == null) "Nadajnik" else displayName, style = MaterialTheme.typography.titleMedium)
             Text(status, style = MaterialTheme.typography.headlineSmall, color = statusColor)
-            if (beacon != null) {
+            if (beacon != null && beacon.lastSeen > 0L) {
                 Text("Ostatnia siła sygnału: ${beacon.rssi} dBm")
                 Text("Ostatnie wykrycie: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(beacon.lastSeen))}",
                     style = MaterialTheme.typography.bodySmall)
