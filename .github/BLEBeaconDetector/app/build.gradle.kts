@@ -12,7 +12,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.blebeacondetector"
+        applicationId = "pl.janekfed.beacondetector"
         minSdk = 33
         targetSdk = 36
         versionCode = 2
