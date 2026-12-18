@@ -21,10 +21,9 @@ jobs:
             echo "::error::Missing repository secret BEACON_KEYSTORE_B64"
             exit 1
           fi
-          mkdir -p "$HOME/.android"
           umask 077
-          printf '%s' "$BEACON_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          printf '%s' "$BEACON_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/beacon-permanent.jks"
+          keytool -list -keystore "$RUNNER_TEMP/beacon-permanent.jks" -storepass android -alias androiddebugkey >/dev/null
       - name: Test and build APK
         run: |
           set -euo pipefail
@@ -46,17 +45,35 @@ jobs:
           ./gradlew --no-daemon :app:assembleDebug
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/BeaconHome_v1.4_PL.apk"
-      - name: Verify APK certificate
+      - name: Sign APK with permanent key and verify
         run: |
           set -euo pipefail
-          expected=$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          key="$RUNNER_TEMP/beacon-permanent.jks"
+          apk="$GITHUB_WORKSPACE/dist/BeaconHome_v1.4_PL.apk"
           signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          actual=$("$signer" verify --print-certs dist/BeaconHome_v1.4_PL.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          if [ "${actual,,}" != "$expected" ]; then
+          if [ -z "$signer" ]; then
+            echo "::error::Android apksigner not found"
+            exit 1
+          fi
+          "$signer" sign --ks "$key" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/BeaconHome-signed.apk" "$apk"
+          "$signer" verify --verbose --print-certs-pem "$RUNNER_TEMP/BeaconHome-signed.apk" > "$RUNNER_TEMP/beacon-verification.txt"
+          # Compare the actual X.509 certificate bytes rather than formatted output.
+          keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey \
+            -file "$RUNNER_TEMP/beacon-expected.der"
+          awk '/-----BEGIN CERTIFICATE-----/{printing=1} printing{print} /-----END CERTIFICATE-----/{exit}' \
+            "$RUNNER_TEMP/beacon-verification.txt" > "$RUNNER_TEMP/beacon-apk.pem"
+          openssl x509 -in "$RUNNER_TEMP/beacon-apk.pem" -outform DER -out "$RUNNER_TEMP/beacon-actual.der"
+          if ! cmp -s "$RUNNER_TEMP/beacon-expected.der" "$RUNNER_TEMP/beacon-actual.der"; then
             echo "::error::APK certificate differs from permanent signing key."
             exit 1
           fi
+          mv "$RUNNER_TEMP/BeaconHome-signed.apk" "$apk"
           echo "Verified permanent APK certificate"
+      - name: Remove temporary signing files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/beacon-permanent.jks" "$RUNNER_TEMP/BeaconHome-signed.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: BeaconHome_v1.4_PL
