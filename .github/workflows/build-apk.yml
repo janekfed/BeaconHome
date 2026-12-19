@@ -44,12 +44,12 @@ jobs:
           fi
           ./gradlew --no-daemon :app:assembleDebug
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/BeaconHome_v1.5_PL.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/BeaconHome_v1.6_PL.apk"
       - name: Sign APK with permanent key and verify
         run: |
           set -euo pipefail
           key="$RUNNER_TEMP/beacon-permanent.jks"
-          apk="$GITHUB_WORKSPACE/dist/BeaconHome_v1.5_PL.apk"
+          apk="$GITHUB_WORKSPACE/dist/BeaconHome_v1.6_PL.apk"
           signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           if [ -z "$signer" ]; then
             echo "::error::Android apksigner not found"
@@ -76,6 +76,6 @@ jobs:
         run: rm -f "$RUNNER_TEMP/beacon-permanent.jks" "$RUNNER_TEMP/BeaconHome-signed.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: BeaconHome_v1.5_PL
-          path: dist/BeaconHome_v1.5_PL.apk
+          name: BeaconHome_v1.6_PL
+          path: dist/BeaconHome_v1.6_PL.apk
           if-no-files-found: error
