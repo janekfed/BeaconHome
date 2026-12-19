@@ -10,8 +10,9 @@ final class Presence {
     long rescueAt = NONE, otherAt = NONE, awayAt = NONE;
     boolean rescueRequested;
     boolean healthy;
+    String decision="";
     void reset(long now) {
-        confirmed = State.UNKNOWN;
+        confirmed = State.UNKNOWN; decision="";
         selectedAt = firstAt = rescueAt = otherAt = awayAt = NONE;
         monitoringAt = now;
         rescueRequested = false;
@@ -48,22 +49,26 @@ final class Presence {
     }
     void requestVerification() { rescueRequested = true; }
     State evaluate(long now, long enter, long exit, long gap, Wifi wifi) {
+        return evaluate(now,enter,exit,gap,wifi,true);
+    }
+    State evaluate(long now, long enter, long exit, long gap, Wifi wifi, boolean allowLoss) {
         if (!healthy) return null;
         if (selectedAt != NONE && now - selectedAt <= gap &&
             firstAt != NONE && now - firstAt >= enter) {
-            if (confirmed != State.PRESENT) { confirmed = State.PRESENT; return confirmed; }
+            if (confirmed != State.PRESENT) { confirmed = State.PRESENT; decision="świeży pakiet wybranego beacona"; return confirmed; }
             return null;
         }
         // Never announce loss just because a scanner stopped delivering.
         // Require an explicit verification scan and either a fresh different iBeacon
         // or a configured home Wi-Fi that has been disconnected for at least 30 s.
-        if (confirmed == State.ABSENT || silence(now) < exit ||
+        if (!allowLoss || confirmed == State.ABSENT || silence(now) < exit ||
             rescueAt == NONE || now - rescueAt < 30_000L) return null;
         boolean otherFresh = otherAt >= rescueAt && now - otherAt <= 30_000L;
         boolean awayStable = wifi == Wifi.AWAY && awayAt != NONE && now - awayAt >= 30_000L;
-        boolean corroborated = wifi == Wifi.UNCONFIGURED ? otherFresh : awayStable;
+        boolean corroborated = otherFresh && (wifi == Wifi.UNCONFIGURED || awayStable);
         if (!corroborated) return null;
         confirmed = State.ABSENT;
+        decision="brak wybranego="+silence(now)/1000+"s; weryfikacja="+(now-rescueAt)/1000+"s; inny iBeacon="+(now-otherAt)/1000+"s; Wi-Fi="+wifi+(awayAt==NONE?"":" przez "+(now-awayAt)/1000+"s");
         return confirmed;
     }
     String status(long now, long gap) {

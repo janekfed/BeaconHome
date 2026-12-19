@@ -11,6 +11,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
+import android.provider.MediaStore;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import android.text.*;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
@@ -98,7 +101,7 @@ public final class HomeActivity extends Activity {
         ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.beacon_icon);
         heading.addView(mark,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout titles=column();titles.setPadding(dp(10),0,0,0);
-        line(titles,"BeaconHome",24,INK,true);line(titles,"Monitor obecności • 1.4",12,MUTED,false);
+        line(titles,"BeaconHome",24,INK,true);line(titles,"Monitor obecności • 1.6",12,MUTED,false);
         heading.addView(titles,new LinearLayout.LayoutParams(0,-2,1));root.addView(heading);gap(root,12);
         // Presence is the first card and stays above the settings on reopening.
         LinearLayout top=panel(root);
@@ -136,12 +139,12 @@ public final class HomeActivity extends Activity {
         events=toggle(settings,"Powiadomienia o zmianie obecności",p.getBoolean("notifications_enabled",false));
         gap(settings,10);
         line(settings,"Zabezpieczenie Wi-Fi",17,INK,true);
-        line(settings,"Gdy telefon jest połączony z domową siecią, brak BLE nie wyłączy automatyki. Po odłączeniu sieci potrzebne jest także potwierdzenie braku beacona.",13,MUTED,false);
+        line(settings,"Gdy telefon jest połączony z którąkolwiek domową siecią, brak BLE nie wyłączy automatyki. Utrata wymaga też świeżego pakietu innego iBeacona; podczas Doze nie wysyłamy utraty.",13,MUTED,false);
         gap(settings,8);
-        home=field(settings,"Domowa sieć Wi-Fi (SSID)",p.getString("home_ssid",""),false);
-        home.setHint("Nazwa sieci (opcjonalna)");
-        full(settings,button("Użyj aktualnej sieci Wi-Fi",false,()->{
-            String ssid=Config.ssid(this);if(ssid!=null)home.setText(ssid);else toast("Nie można odczytać nazwy. Wpisz ją ręcznie lub sprawdź lokalizację.");
+        home=field(settings,"Domowe sieci Wi-Fi (SSID, oddziel przecinkiem)",p.getString("home_ssid",""),false);
+        home.setHint("np. Dom, Dom_2G");
+        full(settings,button("Dodaj aktualną sieć Wi-Fi",false,()->{
+            String ssid=Config.ssid(this);if(ssid!=null){var names=Config.homeNetworks(home.getText().toString());names.add(ssid);home.setText(String.join(", ",names));}else toast("Nie można odczytać nazwy. Wpisz ją ręcznie lub sprawdź lokalizację.");
         }));
         saved=text("Ustawienia zapisane",13,ACCENT,true);gap(settings,8);settings.addView(saved);
         save=button("Zapisz ustawienia",true,this::save);full(settings,save);
@@ -237,12 +240,85 @@ public final class HomeActivity extends Activity {
             }
         }
     }
+    private static final int EXPORT_JOURNAL=102;
+    private static String journalFilename(){
+        return "BeaconHome_"+new java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS",Locale.ROOT).format(new Date())+".txt";
+    }
+    private void refreshJournal(TextView t){
+        t.setText(Journal.recent(this,false,26000));
+    }
     private void journal(){
-        String contents=Journal.read(this);
-        ScrollView sc=new ScrollView(this);TextView t=text(contents.length()>26000?contents.substring(contents.length()-26000):contents,12,INK,false);pad(t,12);t.setTypeface(Typeface.MONOSPACE);sc.addView(t);
-        new AlertDialog.Builder(this).setTitle("Dziennik diagnostyczny").setView(sc)
-            .setPositiveButton("Udostępnij",(d,w)->startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,Journal.read(this)),"Udostępnij dziennik")))
-            .setNeutralButton("Odśwież",(d,w)->journal()).setNegativeButton("Zamknij",null).show();
+        LinearLayout body=column();pad(body,12);
+        TextView feedback=text("Historia: do 7 dni / 10 MB. Zapis TXT obejmuje całą zachowaną historię.",13,MUTED,false);
+        body.addView(feedback);
+        ScrollView sc=new ScrollView(this);
+        TextView t=text("",12,INK,false);pad(t,8);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);
+        sc.setBackground(shape(0xff102024,10));sc.addView(t);
+        int previewHeight=Math.min(dp(240),getResources().getDisplayMetrics().heightPixels/4);
+        body.addView(sc,new LinearLayout.LayoutParams(-1,previewHeight));refreshJournal(t);
+        full(body,button("Zapisz TXT w Pobranych",true,()->exportJournal(feedback,false)));
+        full(body,button("Zapisz zdarzenia TXT",false,()->exportJournal(feedback,true)));
+        full(body,button("Kopiuj ostatnie wpisy",false,()->{
+            try{
+                android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                if(cm==null)throw new IllegalStateException("Brak schowka");
+                cm.setPrimaryClip(ClipData.newPlainText("BeaconHome – dziennik",Journal.recent(this,false,180000)));
+                feedback.setTextColor(ACCENT);feedback.setText("Skopiowano ostatnie wpisy ✓");toast("Dziennik skopiowany");
+            }catch(Exception e){feedback.setTextColor(RED);feedback.setText("Nie udało się skopiować. Zapisz plik TXT.");}
+        }));
+        full(body,button("Zapisz w innym miejscu",false,this::chooseJournalFile));
+        gap(body,8);
+        pair(body,button("Odśwież",false,()->{refreshJournal(t);feedback.setTextColor(MUTED);feedback.setText("Podgląd odświeżony.");}),
+            button("Wyczyść",false,()->new AlertDialog.Builder(this).setTitle("Wyczyścić dziennik?")
+                .setMessage("Dotychczasowe wpisy zostaną usunięte z aplikacji. Zapisane pliki TXT i ustawienia pozostaną bez zmian.")
+                .setNegativeButton("Anuluj",null).setPositiveButton("Wyczyść",(d,w)->{
+                    boolean ok=Journal.clear(this);refreshJournal(t);feedback.setTextColor(ok?ACCENT:RED);
+                    feedback.setText(ok?"Dziennik wyczyszczony ✓":"Nie udało się wyczyścić dziennika.");
+                }).show()));
+        ScrollView outer=new ScrollView(this);outer.addView(body);
+        new AlertDialog.Builder(this).setTitle("Dziennik diagnostyczny").setView(outer)
+            .setNegativeButton("Zamknij",null).show();
+    }
+    private void writeJournal(Uri uri,boolean eventsOnly) throws IOException {
+        try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+            if(out==null)throw new IOException("Nie można otworzyć pliku");
+            Journal.export(this,out,eventsOnly);
+        }
+    }
+    private void exportJournal(TextView feedback,boolean eventsOnly){
+        Uri uri=null;
+        String filename=eventsOnly?journalFilename().replace("BeaconHome_","BeaconHome_zdarzenia_"):journalFilename();
+        try{
+            ContentValues values=new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME,filename);
+            values.put(MediaStore.Downloads.MIME_TYPE,"text/plain");
+            values.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/BeaconHome");
+            values.put(MediaStore.Downloads.IS_PENDING,1);
+            uri=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+            if(uri==null)throw new IOException("Nie utworzono pliku");
+            writeJournal(uri,eventsOnly);
+            ContentValues published=new ContentValues();published.put(MediaStore.Downloads.IS_PENDING,0);
+            if(getContentResolver().update(uri,published,null,null)<1)throw new IOException("Nie opublikowano pliku");
+            feedback.setTextColor(ACCENT);feedback.setText("Zapisano ✓\nPobrane/BeaconHome/"+filename);
+            toast("Zapisano dziennik TXT w Pobranych/BeaconHome");
+        }catch(Exception e){
+            if(uri!=null)try{getContentResolver().delete(uri,null,null);}catch(Exception ignored){}
+            feedback.setTextColor(RED);feedback.setText("Nie udało się zapisać w Pobranych ("+e.getClass().getSimpleName()+"). Użyj „Zapisz w innym miejscu” lub „Kopiuj ostatnie wpisy”.");
+        }
+    }
+    private void chooseJournalFile(){
+        try{
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain").putExtra(Intent.EXTRA_TITLE,journalFilename());
+            startActivityForResult(i,EXPORT_JOURNAL);
+        }catch(Exception e){toast("Nie można otworzyć wyboru pliku. Użyj zapisu w Pobranych lub schowka.");}
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==EXPORT_JOURNAL && resultCode==RESULT_OK && data!=null && data.getData()!=null){
+            try{writeJournal(data.getData(),false);toast("Zapisano dziennik TXT");}
+            catch(Exception e){toast("Nie udało się zapisać dziennika TXT");}
+        }
     }
     private void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
     @Override protected void onResume(){super.onResume();active=true;MonitorService.activityVisible=true;h.removeCallbacks(ticker);h.post(ticker);}

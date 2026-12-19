@@ -32,19 +32,26 @@ final class Config {
             return s.length()>1 && s.startsWith("\"") && s.endsWith("\"") ? s.substring(1,s.length()-1) : s;
         } catch(Exception e) { return null; }
     }
-    @SuppressWarnings("deprecation") static Presence.Wifi wifi(Context c) {
-        String home=prefs(c).getString("home_ssid","");
-        if(home.isEmpty()) return Presence.Wifi.UNCONFIGURED;
+    record WifiReading(Presence.Wifi state,String detail) {}
+    static java.util.Set<String> homeNetworks(String input) {
+        java.util.Set<String> result=new java.util.LinkedHashSet<>();
+        for(String item:input.split("[,;]")) {String name=item.trim();if(!name.isEmpty())result.add(name);}
+        return result;
+    }
+    static Presence.Wifi wifi(Context c) { return wifiReading(c).state(); }
+    @SuppressWarnings("deprecation") static WifiReading wifiReading(Context c) {
+        var homes=homeNetworks(prefs(c).getString("home_ssid",""));
+        if(homes.isEmpty()) return new WifiReading(Presence.Wifi.UNCONFIGURED,"brak SSID");
         try {
-            if(!location(c)) return Presence.Wifi.UNKNOWN;
+            if(!location(c)) return new WifiReading(Presence.Wifi.UNKNOWN,"brak lokalizacji");
             WifiManager w=c.getApplicationContext().getSystemService(WifiManager.class);
-            if(!w.isWifiEnabled()) return Presence.Wifi.UNKNOWN;
-            NetworkInfo info=c.getSystemService(ConnectivityManager.class).getNetworkInfo(ConnectivityManager.TYPE_WIFI);
-            if(info==null) return Presence.Wifi.UNKNOWN;
-            if(!info.isConnected()) return Presence.Wifi.AWAY;
+            if(!w.isWifiEnabled()) return new WifiReading(Presence.Wifi.UNKNOWN,"Wi-Fi wyłączone");
+            // Association to an access point, not validation of internet access.
             String ssid=ssid(c);
-            if(ssid==null) return Presence.Wifi.UNKNOWN;
-            return ssid.equals(home) ? Presence.Wifi.HOME : Presence.Wifi.AWAY;
-        } catch(Exception e) { return Presence.Wifi.UNKNOWN; }
+            if(ssid!=null) return new WifiReading(homes.contains(ssid)?Presence.Wifi.HOME:Presence.Wifi.AWAY,"SSID="+ssid);
+            NetworkInfo info=c.getSystemService(ConnectivityManager.class).getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+            if(info==null || info.isConnected()) return new WifiReading(Presence.Wifi.UNKNOWN,"SSID niedostępne");
+            return new WifiReading(Presence.Wifi.AWAY,"brak połączenia z punktem Wi-Fi");
+        } catch(Exception e) { return new WifiReading(Presence.Wifi.UNKNOWN,e.getClass().getSimpleName()); }
     }
 }

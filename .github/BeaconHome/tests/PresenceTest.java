@@ -31,7 +31,9 @@ public final class PresenceTest {
         }
         p=model();p.wifi(Presence.Wifi.AWAY,31000);p.started(31000,true);
         eq(null,tick(p,60000,Presence.Wifi.AWAY),"exit cannot be premature");
-        eq(Presence.State.ABSENT,tick(p,61000,Presence.Wifi.AWAY),"true exit with WiFi corroboration");
+        eq(null,tick(p,61000,Presence.Wifi.AWAY),"WiFi loss and silence cannot announce departure");
+        p.other(61000);
+        eq(Presence.State.ABSENT,tick(p,61001,Presence.Wifi.AWAY),"true exit with WiFi and radio corroboration");
         eq(null,tick(p,62000,Presence.Wifi.AWAY),"no duplicate exit");
         p.selected(63000,15000);
         eq(Presence.State.PRESENT,tick(p,64000,Presence.Wifi.UNKNOWN),"return despite WiFi disabled");
@@ -49,9 +51,25 @@ public final class PresenceTest {
         eq(null,tick(p,500001,Presence.Wifi.AWAY),"fresh verification required after error");
         p.started(500001,true);
         eq(null,tick(p,530000,Presence.Wifi.AWAY),"30 seconds verification required");
+        p.other(530001);
         eq(Presence.State.ABSENT,tick(p,530001,Presence.Wifi.AWAY),"recovered true exit");
         p=model();p.reset(100000);p.started(100000,false);p.selected(99999,15000);
         eq(Presence.NONE,p.selectedAt,"stale identity sample rejected");
+        p=model();p.started(31000,true);p.wifi(Presence.Wifi.AWAY,31000);p.other(61000);
+        eq(null,p.evaluate(61000,1000,60000,15000,Presence.Wifi.AWAY,false),"Doze veto even with radio and WiFi corroboration");
+        eq(Presence.State.PRESENT,p.confirmed,"Doze preserves confirmed presence");
+        p.started(62000,true);
+        eq(null,tick(p,92000,Presence.Wifi.AWAY),"wake restart needs fresh radio evidence");
+        p.other(92000);
+        eq(Presence.State.ABSENT,tick(p,92001,Presence.Wifi.AWAY),"wake verification completed");
+        eq(ScanPolicy.Mode.FAST,ScanPolicy.mode(false,true,false,false,false,true,false),"away screen on even without activity");
+        eq(ScanPolicy.Mode.BALANCED,ScanPolicy.mode(false,false,false,false,false,true,false),"away screen off");
+        eq(ScanPolicy.Mode.LOW,ScanPolicy.mode(true,false,false,true,false,true,true),"Doze power");
+        eq(ScanPolicy.Mode.FAST,ScanPolicy.mode(false,true,false,false,false,false,true),"screen wake boost");
+        eq(ScanPolicy.Mode.BALANCED,ScanPolicy.mode(false,false,false,false,false,false,true),"Doze exit boost");
+        eq(ScanPolicy.Mode.LOW,ScanPolicy.mode(false,false,false,true,false,false,false),"home normal");
+        eq(600000L,ScanPolicy.retry(true,true,false),"home Doze restart less frequent");
+        eq(45000L,ScanPolicy.retry(false,false,true),"away retry");
         ScanGate g=new ScanGate();eq(true,g.allow(0),"first");g.record(0);
         eq(false,g.allow(7999),"minimum restart spacing");eq(true,g.allow(8000),"8 s");g.record(8000);
         g.record(16000);g.record(24000);eq(false,g.allow(29999),"four in window");eq(true,g.allow(32000),"future slot");

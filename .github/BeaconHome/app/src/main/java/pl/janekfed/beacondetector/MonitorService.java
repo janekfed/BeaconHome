@@ -29,7 +29,11 @@ public final class MonitorService extends Service {
     private long epoch, started, requestedModeAt, lastRadio, lastRetry, nextAttempt, backoff=15_000;
     private long discoverUntil, lastSummary;
     private String selected, token, error="";
-    private boolean scanning, fastActive, desiredFast, verifyNext, previouslyIdle, idleKnown;
+    private boolean scanning, verifyNext, previouslyIdle, idleKnown, previouslyInteractive, screenKnown;
+    private boolean wakeRefresh;
+    private long boostUntil;
+    private ScanPolicy.Mode activeMode=ScanPolicy.Mode.LOW, desiredMode=ScanPolicy.Mode.LOW;
+    private String wifiDetail="";
     private long enter=1000, exit=60000, lastWall;
     private int rssi, raw, selectedCount, otherCount, stale;
     private long maxDelay;
@@ -50,7 +54,7 @@ public final class MonitorService extends Service {
             lock=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"BeaconHome:monitor");
             lock.setReferenceCounted(false); lock.acquire();
         }catch(Exception e){log("WakeLock: "+e);}
-        presence.reset(now()); cleanupOld(); log("START 1.4; własny silnik; optymalizacja baterii="+!power.isIgnoringBatteryOptimizations(getPackageName())+"; lokalizacja w tle="+(checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED));
+        presence.reset(now()); cleanupOld(); log("START 1.6; własny silnik; optymalizacja baterii="+!power.isIgnoringBatteryOptimizations(getPackageName())+"; lokalizacja w tle="+(checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED));
         h.post(tick);
     }
     private Notification notification(){
@@ -113,13 +117,13 @@ public final class MonitorService extends Service {
             // Broad but nonempty iBeacon filter: other iBeacons give independent proof of radio delivery.
             cleanupOld();
             ScanFilter filter=new ScanFilter.Builder().setManufacturerData(0x004c,new byte[]{2,21}).build();
-            fastActive=desiredFast;
+            activeMode=desiredMode;
             ScanSettings settings=new ScanSettings.Builder()
-                .setScanMode(fastActive?ScanSettings.SCAN_MODE_LOW_LATENCY:ScanSettings.SCAN_MODE_LOW_POWER)
+                .setScanMode(switch(activeMode){case FAST->ScanSettings.SCAN_MODE_LOW_LATENCY;case BALANCED->ScanSettings.SCAN_MODE_BALANCED;default->ScanSettings.SCAN_MODE_LOW_POWER;})
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).setReportDelay(0).build();
             long generation=++epoch;
             started=t; error=""; scanning=true;
-            if(fastActive){
+            if(activeMode==ScanPolicy.Mode.FAST){
                 callback=new ScanCallback(){
                     @Override public void onScanResult(int type,ScanResult result){h.post(()->{if(generation==epoch && scanning) accept(result);});}
                     @Override public void onBatchScanResults(List<ScanResult> results){h.post(()->{if(generation==epoch && scanning)results.forEach(MonitorService.this::accept);});}
@@ -138,7 +142,7 @@ public final class MonitorService extends Service {
             log("SKAN "+mode()+"; weryfikacja="+verify+"; filtr=iBeacon; Doze="+power.isDeviceIdleMode());
         }catch(Exception e){failure("Start: "+e.getClass().getSimpleName(),t);}
     }
-    private String mode(){return fastActive?"aktywny / ScanCallback":"tło / PendingIntent LOW_POWER";}
+    private String mode(){return switch(activeMode){case FAST->"aktywny / ScanCallback";case BALANCED->"tło / PendingIntent BALANCED";default->"tło / PendingIntent LOW_POWER";};}
     private void stopRadio(){
         epoch++; scanning=false;
         try{
@@ -185,32 +189,42 @@ public final class MonitorService extends Service {
             if(presence.selectedAt==at){rssi=result.getRssi();lastWall=wall;}
         }else{otherCount++;presence.other(at);}
     }
-    private long signalGap(){return fastActive?15_000:30_000;}
+    private long signalGap(){return activeMode==ScanPolicy.Mode.FAST?15_000:30_000;}
     private final Runnable tick=new Runnable(){@Override public void run(){
         long t=now();
         if(!wantsRadio(t)){stopSelf();return;}
         boolean idle=power.isDeviceIdleMode();
-        boolean fast=activityVisible && power.isInteractive() && !idle && (t<discoverUntil || Config.prefs(MonitorService.this).getBoolean("low_latency_scan_enabled",true));
-        if(fast!=desiredFast){desiredFast=fast;requestedModeAt=t;}
-        if(!idleKnown||previouslyIdle!=idle){idleKnown=true;previouslyIdle=idle;log("DOZE="+idle+" ekran="+power.isInteractive());}
-        Presence.Wifi w=Config.wifi(MonitorService.this);
-        if(w!=wifi){wifi=w;log("WIFI "+w);}
+        boolean interactive=power.isInteractive();
+        if(screenKnown && interactive && !previouslyInteractive){boostUntil=t+45_000;wakeRefresh=true;}
+        if(idleKnown && previouslyIdle && !idle){boostUntil=t+45_000;wakeRefresh=true;}
+        if(!screenKnown||previouslyInteractive!=interactive){screenKnown=true;previouslyInteractive=interactive;log("EKRAN "+(interactive?"włączony":"wygaszony"));}
+        if(!idleKnown||previouslyIdle!=idle){idleKnown=true;previouslyIdle=idle;log("DOZE="+idle+" ekran="+interactive);}
+        Config.WifiReading reading=Config.wifiReading(MonitorService.this);
+        Presence.Wifi w=reading.state();
+        if(w!=wifi||!reading.detail().equals(wifiDetail)){wifi=w;wifiDetail=reading.detail();log("WIFI "+w+"; "+wifiDetail);}
         presence.wifi(w,t);
+        boolean away=presence.confirmed==Presence.State.ABSENT || (presence.confirmed==Presence.State.UNKNOWN && wifi!=Presence.Wifi.HOME);
+        ScanPolicy.Mode wanted=ScanPolicy.mode(idle,interactive,activityVisible,Config.prefs(MonitorService.this).getBoolean("low_latency_scan_enabled",true),t<discoverUntil,away,t<boostUntil);
+        if(wanted!=desiredMode){desiredMode=wanted;requestedModeAt=t;}
+        if(idle)wakeRefresh=false;
         if(scanning){
             try{if(radio()==null)failure("Utracono dostęp do skanera",t);}
             catch(Exception e){failure("Radio: "+e.getClass().getSimpleName(),t);}
         }
-        if(!scanning && t>=nextAttempt)startRadio(t,verifyNext);
-        if(scanning && fastActive!=desiredFast && t-requestedModeAt>=8_000){
-            restart(t,presence.rescueRequested,"zmiana trybu");
+        if(!scanning && t>=nextAttempt){startRadio(t,verifyNext);if(scanning)wakeRefresh=false;}
+        if(scanning && wakeRefresh && !idle){
+            // A wake refresh also switches mode, if needed. ScanGate limits repeated starts.
+            if(restart(t,presence.rescueRequested,"wybudzenie telefonu")){wakeRefresh=false;lastRetry=t;}
+        }else if(scanning && activeMode!=desiredMode && (t-requestedModeAt>=8_000 || idle)){
+            if(restart(t,presence.rescueRequested,"zmiana trybu"))lastRetry=t;
         }
         if(scanning && selected!=null && requested()){
-            if(presence.shouldVerify(t,exit)){
+            if(!idle && presence.shouldVerify(t,exit)){
                 if(restart(t,true,"brak wybranego beacona")){lastRetry=t;}
-            }else if(t-lastRadio>=40_000 && t-lastRetry>=120_000 && t-started>=120_000){
+            }else if(t-lastRadio>=40_000 && t-lastRetry>=ScanPolicy.retry(idle,wifi==Presence.Wifi.HOME,away) && t-started>=ScanPolicy.retry(idle,wifi==Presence.Wifi.HOME,away)){
                 if(restart(t,presence.confirmed!=Presence.State.ABSENT,"cisza radia"))lastRetry=t;
             }
-            Presence.State next=presence.evaluate(t,enter,exit,signalGap(),wifi);
+            Presence.State next=presence.evaluate(t,enter,exit,signalGap(),wifi,!idle&&!wakeRefresh);
             if(next!=null)transition(next);
         }
         if(t-lastSummary>=30_000){
@@ -225,7 +239,7 @@ public final class MonitorService extends Service {
         String detail=switch(status){
             case "PRESENT"->"Potwierdzony sygnał nadajnika";
             case "ABSENT"->"Utrata potwierdzona dodatkową obserwacją";
-            case "VERIFY"->wifi==Presence.Wifi.HOME?"Domowe Wi-Fi aktywne – nie wysyłam utraty": "Sprawdzam brak sygnału – nie wysyłam utraty bez potwierdzenia";
+            case "VERIFY"->wifi==Presence.Wifi.HOME?"Domowe Wi-Fi aktywne – nie wysyłam utraty": idle?"Tryb uśpienia – brak pewnego potwierdzenia wyjścia":"Sprawdzam brak sygnału – wymagane działające radio BLE";
             case "ERROR"->error;
             default->"Oczekiwanie na świeży sygnał";
         };
@@ -236,7 +250,7 @@ public final class MonitorService extends Service {
     }};
     private void transition(Presence.State next){
         String action=next==Presence.State.PRESENT?"BEACON_VISIBLE":"BEACON_LOST";
-        log("STAN "+action+" wifi="+wifi+" RSSI="+rssi);
+        log("STAN "+action+" wifi="+wifi+" RSSI="+rssi+" powód="+presence.decision);
         Intent event=new Intent(action);
         event.putExtra("source","BLEBeaconDetector").putExtra("timestamp",System.currentTimeMillis());
         sendBroadcast(event);
