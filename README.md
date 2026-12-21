@@ -20,6 +20,10 @@ Designed with Xiaomi and HyperOS devices in mind, BeaconHome helps automate home
 - Optional presence change notifications.
 - English and Polish editions.
 
+## Application Interface
+
+![BeaconHome – English interface](docs/screenshots/BeaconHome_EN.png)
+
 ## How It Works
 
 BeaconHome monitors the selected iBeacon and verifies presence using Bluetooth LE advertisements.
