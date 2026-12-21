@@ -1,50 +1,99 @@
-# BeaconHome 1.6 – wersja testowa
+# BeaconHome
 
-Niezależna aplikacja Android do monitorowania wybranego iBeacona i wysyłania intencji do MacroDroida. Zaprojektowana z myślą o urządzeniach Xiaomi / HyperOS. Polska edycja była testowana przez autora na telefonie POCO; angielska wymaga jeszcze testu na telefonie.
+[English version](README.md)
 
-## Instalacja na istniejącym telefonie
-- Zachowano identyfikator `pl.janekfed.beacondetector`, podwyższono versionCode z 6 do 7, zachowano klucze preferencji i nazwy intencji `BEACON_VISIBLE` / `BEACON_LOST`.
-- Repozytorium prywatne może nadal korzystać z dotychczasowego sekretu BEACON_KEYSTORE_B64. Nie zmieniaj go i nie umieszczaj klucza w repozytorium.
-- Po pomyślnym zbudowaniu APK wybierz aktualizację istniejącej aplikacji. Nie odinstalowuj 1.5, jeśli certyfikat jest ten sam. Pozostaw Play Protect włączony.
-- Zatwierdź dostęp do Bluetooth i dokładnej lokalizacji, przyznaj lokalizację w tle, ustaw brak ograniczeń baterii, autostart. Powiadomienia o zmianach stanu są opcjonalne.
-- Ustaw domowe Wi-Fi: będąc w domu, wybierz „Dodaj aktualną sieć Wi-Fi” (albo wpisz wszystkie domowe SSID ręcznie, oddzielając przecinkiem lub średnikiem), a następnie „Zapisz ustawienia”. Komunikat „Zapisano” oznacza zapis do trwałej pamięci. Sprawdź, czy status pokazuje domową sieć połączoną.
-- Monitorowanie daemonem foreground service wykorzystuje częściową blokadę uśpienia CPU, a rzeczywisty wpływ na baterię trzeba zmierzyć na urządzeniu.
+BeaconHome to aplikacja na Androida do inteligentnego wykrywania obecności przy użyciu nadajników Bluetooth Low Energy oraz weryfikacji połączenia z siecią Wi-Fi.
 
-## Struktura repozytorium i kompilacja w GitHub Actions
-- `PL/`: kompletna wersja polska.
-- `EN/`: kompletna wersja angielska.
-- `.github/workflows/`: dwa niezależne pliki kompilacji, po jednym na język.
-- Actions → Build APK PL lub Build APK EN → Run workflow.
-- Zachowaj istniejący sekret `BEACON_KEYSTORE_B64` bez zmian. Obie wersje korzystają z tego samego identyfikatora aplikacji i podpisu.
-- Po zakończeniu pobierz właściwy artefakt z APK. Gałąź migracyjna `clean-structure-v1.6` po wysłaniu zmian automatycznie uruchamia obie kompilacje.
+Zaprojektowana z myślą o urządzeniach Xiaomi i systemie HyperOS, umożliwia automatyzację powrotu do domu i jego opuszczenia bez polegania wyłącznie na geolokalizacji GPS.
 
-## Nowości w 1.6
-- Bezpośredni zapis pełnego zachowanego dziennika do Pobrane/BeaconHome jako TXT, bez okna udostępniania.
-- Kopiowanie ostatnich wpisów do schowka, alternatywny zapis z wyborem lokalizacji, odświeżanie i czyszczenie po potwierdzeniu. Eksport TXT zachowuje całą dostępną historię.
-- Zachowane ustawienia i pozostałe wpisy z wcześniejszego dziennika. Historia z ostatnich 7 dni kalendarzowych, maks. 10 MB, dodatkowo osobny eksport zdarzeń do 1 MB. Pliki dzienne są rotowane automatycznie.
-- Weryfikacja utraty nie opiera się wyłącznie na braku Wi-Fi i ciszy BLE. Wymaga dowodu odbioru z radia, a utrata w Doze jest blokowana.
+## Funkcje
 
-## Jak działa 1.6
-- Przy otwartej aplikacji opcjonalnie ScanCallback / LOW_LATENCY. Poza domem lub po wybudzeniu z włączonym ekranem szybki ScanCallback również bez otwartej aplikacji. Przy zgaszonym ekranie poza domem i po wyjściu z Doze tryb PendingIntent BALANCED; podczas Doze LOW_POWER. Wznowienie skanu podlega ograniczeniu częstości startów. W domu podczas Doze restart ciszy radia nie częściej niż co 10 minut.
-- Skanowanie filtruje wszystkie iBeacony, aby odróżnić brak konkretnego nadajnika od kompletnej ciszy radia. Wyniki innych nadajników są widoczne wyłącznie w trybie wyszukiwania. Dane nie opuszczają telefonu; zapis lub kopiowanie logu jest ręczne.
-- Skanowanie jest ponawiane na początku podejrzenia utraty, przed upływem nominalnej tolerancji, i wymaga minimum 30 s nowej obserwacji. Jawny błąd nie generuje BEACON_LOST. Weryfikacja może potrwać dłużej niż ustawiona tolerancja.
-- Jeżeli domowe Wi-Fi skonfigurowano, utrata wymaga również co najmniej 30 s braku połączenia z którąkolwiek z zadeklarowanych sieci przy włączonym Wi-Fi i możliwości odczytu stanu. Połączenie lub nieznany stan blokują utratę. Wi-Fi może być wyłączone przez MacroDroid dopiero po potwierdzonym wyjściu.
-- Niezależnie od konfiguracji Wi-Fi wymagany jest świeży pakiet innego iBeacona w oknie weryfikacji. Jeśli nie ma żadnych innych nadajników, BLE nie pozwala rozstrzygnąć, czy nastąpiło wyjście; aplikacja może pozostać w stanie WERYFIKACJA. To celowe zachowanie ochronne.
-- Powrót jest sygnalizowany po wykryciu wybranego beacona, także przy wyłączonym Wi-Fi.
-- Android / HyperOS może ograniczać pracę skanera lub zatrzymać proces. Nie ma gwarancji wykrywania każdego wyjścia. Nie stosować samego BLE do funkcji krytycznych; dodatkowe warunki w MacroDroid nadal są zalecane.
-- Publiczne intencje są zgodne z 1.3; nie są uwierzytelnione. Nie należy traktować ich jako jedynego zaufanego sygnału dla funkcji krytycznych.
+- Wykrywanie obecności nadajników BLE iBeacon.
+- Adaptacyjne skanowanie w tle.
+- Wykrywanie przy wygaszonym ekranie.
+- Konfigurowalny czas potwierdzenia obecności i utraty sygnału.
+- Obsługa wielu domowych sieci Wi-Fi.
+- Zabezpieczenie przed fałszywym wykryciem wyjścia.
+- Weryfikacja utraty uwzględniająca tryb Doze systemu Android.
+- Integracja z MacroDroidem.
+- Historia diagnostyczna i eksport TXT.
+- Opcjonalne powiadomienia o zmianie obecności.
+- Polska i angielska edycja językowa.
 
-## Test odbiorczy (przed włączeniem prądu i ogrzewania)
-1. Wyłącz na czas testu makra sterujące prądem i ogrzewaniem (nie wyłączaj makra aktualizującego zmienną beacon_w_zasięgu).
-2. Monitoruj z wygaszonym ekranem przez co najmniej 30 minut będąc w domu; w dzienniku nie powinno być BEACON_LOST. Upewnij się, że Wi-Fi jest prawidłowo rozpoznawane.
-3. Przejdź do strefy poza zasięgiem beacona oraz domowej sieci Wi-Fi, nie wyłączając Wi-Fi ręcznie. Sprawdź, czy pojawia się BEACON_LOST. Brak innych świeżych iBeaconów może wstrzymać wyjście; zweryfikuj log w takiej sytuacji. Następnie wróć i oczekuj BEACON_VISIBLE. Powtórz kilka razy.
-4. Sprawdź pracę w nocy, wyłącz internet na routerze (bez zmiany Wi-Fi) i zasymuluj krótkie rozłączenie Wi-Fi w domu. Sama cisza BLE nie może wyzwolić utraty. Sprawdź też powrót z wygaszonym ekranem oraz po wyłączeniu i ponownym włączeniu radia Bluetooth; stan błędu nie powinien sam wyzwalać utraty.
-5. Dopiero po zaliczeniu testów przywróć automatykę. Sprawdź zużycie baterii po pełnej dobie.
+## Jak to działa
 
-## Status i pochodzenie
-Nowa implementacja Java i nowy interfejs napisane dla BeaconHome. Nie użyto źródeł, zasobów graficznych ani README pierwotnego detektora. Narzędzia Gradle Wrapper pochodzą ze standardowego zestawu Gradle. Idea integracji z MacroDroid oraz wcześniejsze eksperymenty wywodzą się z BLE_Beacon_detector Massimo De Sabbata; pierwotne archiwum nie zawierało pliku licencji. Nie publikować wcześniejszej historii prywatnego repozytorium bez potwierdzenia praw do źródeł. Przed publicznym wydaniem założyć czyste repozytorium, wybrać licencję i przygotować osobny klucz wydania. Nazwa BeaconHome jest robocza, nie sprawdzono znaków towarowych.
+BeaconHome monitoruje wybrany nadajnik iBeacon i potwierdza obecność na podstawie odbieranych pakietów Bluetooth LE.
 
-Testy logiki: `cd PL && bash tests/run.sh` (141 asercji zaliczonych: 131 detekcji i polityki skanu, 10 dziennika). Kompilację aplikacji Android i podpis wykonuje GitHub Actions; lokalne środowisko nie posiada Android SDK. Testy angielskiej wersji na fizycznym telefonie pozostają otwarte.
+W przypadku zaniku sygnału aplikacja przeprowadza dodatkową weryfikację przed zgłoszeniem opuszczenia strefy. Skonfigurowane domowe sieci Wi-Fi stanowią dodatkowe zabezpieczenie przed fałszywym wykryciem wyjścia.
 
-Dokumentacja: https://developer.android.com/develop/connectivity/bluetooth/ble/background
-https://developer.android.com/reference/android/bluetooth/le/ScanSettings
+Potwierdzenie wyjścia wymaga dodatkowego odbioru sygnału innego nadajnika iBeacon. Jeżeli niezależne potwierdzenie jest niedostępne, zgłoszenie wyjścia może zostać opóźnione lub wstrzymane.
+
+Wykrywanie powrotu działa niezależnie od połączenia z domową siecią Wi-Fi.
+
+## Integracja z MacroDroidem
+
+BeaconHome wysyła następujące intencje systemu Android:
+
+- `BEACON_VISIBLE` – potwierdzona obecność nadajnika.
+- `BEACON_LOST` – potwierdzona utrata nadajnika.
+
+Intencje mogą uruchamiać automatykę domową, oświetlenie, ogrzewanie, ustawienia Wi-Fi oraz inne akcje MacroDroida.
+
+Intencje nie są uwierzytelniane. W przypadku automatyki sterującej urządzeniami elektrycznymi lub ogrzewaniem zalecane są dodatkowe warunki zabezpieczające.
+
+## Pobieranie
+
+Pobierz najnowszą wersję z sekcji [Releases](https://github.com/janekfed/BeaconHome/releases/latest).
+
+- `BeaconHome_v1.6_PL.apk` – wersja polska.
+- `BeaconHome_v1.6_EN.apk` – wersja angielska.
+
+Obie edycje korzystają z tego samego identyfikatora aplikacji i konfiguracji podpisu. Są alternatywnymi wersjami językowymi, a nie dwiema niezależnie instalowanymi aplikacjami.
+
+## Jak zacząć
+
+1. Pobierz i zainstaluj odpowiedni plik APK.
+2. Przyznaj dostęp do urządzeń w pobliżu i dokładnej lokalizacji.
+3. Zezwól na dostęp do lokalizacji w tle.
+4. Wybierz nadajnik iBeacon.
+5. Skonfiguruj czas potwierdzenia obecności i utraty sygnału.
+6. W razie potrzeby dodaj domowe sieci Wi-Fi.
+7. Zapisz ustawienia i uruchom monitorowanie.
+
+## Xiaomi i HyperOS
+
+W celu zapewnienia możliwie niezawodnej pracy w tle:
+
+- Włącz autostart aplikacji.
+- Ustaw zużycie baterii bez ograniczeń.
+- Przyznaj stały dostęp do lokalizacji.
+- Pozostaw Bluetooth włączony.
+
+Ograniczenia systemu Android oraz oprogramowania producenta mogą wpływać na działanie monitorowania w tle. Nie można zagwarantować ciągłego wykrywania na każdym urządzeniu.
+
+## Wymagania
+
+- Android 13 lub nowszy.
+- Bluetooth Low Energy.
+- Kompatybilny nadajnik iBeacon.
+- MacroDroid, jeżeli wymagana jest integracja z automatyką.
+
+## Struktura repozytorium
+
+- `EN/` – kod źródłowy angielskiej wersji aplikacji.
+- `PL/` – kod źródłowy polskiej wersji aplikacji.
+- `.github/workflows/` – niezależne mechanizmy kompilacji APK.
+
+Obie wersje językowe wykorzystują identyczną logikę wykrywania obecności.
+
+## Testy
+
+Obie edycje zaliczyły po 141 automatycznych testów, kompilację i weryfikację podpisu APK.
+
+Polska wersja została przetestowana na urządzeniu POCO z systemem HyperOS. Wersja angielska wymaga jeszcze weryfikacji na fizycznym urządzeniu.
+
+## ☕ Wsparcie
+
+Jeśli BeaconHome jest dla Ciebie przydatny, możesz wesprzeć jego rozwój, stawiając mi kawę!
+
+[![Send caffeine](https://img.buymeacoffee.com/button-api/?text=Send%20caffeine&slug=janfedorowicz&button_colour=46bfc8&font_colour=000000&font_family=Comic&outline_colour=000000&coffee_colour=FFDD00)](https://www.buymeacoffee.com/janfedorowicz)
