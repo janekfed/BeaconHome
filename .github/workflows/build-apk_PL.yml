@@ -1,6 +1,8 @@
-name: Build APK
+name: Build APK PL
 on:
   workflow_dispatch:
+  push:
+    branches: [clean-structure-v1.6]
 permissions:
   contents: read
 jobs:
@@ -27,16 +29,7 @@ jobs:
       - name: Test and build APK
         run: |
           set -euo pipefail
-          project=.
-          if [ -f BeaconHome/gradlew ]; then
-            project=BeaconHome
-          elif [ -f .github/BeaconHome/gradlew ]; then
-            project=.github/BeaconHome
-          elif [ ! -f tests/PresenceTest.java ]; then
-            echo "::error::BeaconHome project not found. Upload BeaconHome folder to the repository root."
-            exit 1
-          fi
-          cd "$project"
+          cd PL
           chmod +x gradlew tests/run.sh
           bash tests/run.sh
           if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then

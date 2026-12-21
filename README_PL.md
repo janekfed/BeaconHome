@@ -1,6 +1,6 @@
 # BeaconHome 1.6 – wersja testowa
 
-Niezależna aplikacja Android do monitorowania wybranego iBeacona i wysyłania intencji do MacroDroida. Zaprojektowana z myślą o urządzeniach Xiaomi / HyperOS. Wydanie testowe, jeszcze niezweryfikowane na urządzeniach fizycznych.
+Niezależna aplikacja Android do monitorowania wybranego iBeacona i wysyłania intencji do MacroDroida. Zaprojektowana z myślą o urządzeniach Xiaomi / HyperOS. Polska edycja była testowana przez autora na telefonie POCO; angielska wymaga jeszcze testu na telefonie.
 
 ## Instalacja na istniejącym telefonie
 - Zachowano identyfikator `pl.janekfed.beacondetector`, podwyższono versionCode z 6 do 7, zachowano klucze preferencji i nazwy intencji `BEACON_VISIBLE` / `BEACON_LOST`.
@@ -10,13 +10,13 @@ Niezależna aplikacja Android do monitorowania wybranego iBeacona i wysyłania i
 - Ustaw domowe Wi-Fi: będąc w domu, wybierz „Dodaj aktualną sieć Wi-Fi” (albo wpisz wszystkie domowe SSID ręcznie, oddzielając przecinkiem lub średnikiem), a następnie „Zapisz ustawienia”. Komunikat „Zapisano” oznacza zapis do trwałej pamięci. Sprawdź, czy status pokazuje domową sieć połączoną.
 - Monitorowanie daemonem foreground service wykorzystuje częściową blokadę uśpienia CPU, a rzeczywisty wpływ na baterię trzeba zmierzyć na urządzeniu.
 
-## Kompilacja w dotychczasowym GitHub
-1. W repozytorium MacroDroid-Beacon przejdź do **Code** i do katalogu głównego (nie do .github).
-2. Add file → Upload files. Wypakuj ZIP na komputerze i przeciągnij folder BeaconHome do katalogu głównego repozytorium. Commit changes. Stary projekt pozostaje osobno.
-3. Otwórz istniejący plik .github/workflows/build-apk.yml. Kliknij ołówek. Zastąp całą jego zawartość treścią nowego pliku BeaconHome/.github/workflows/build-apk.yml, dołączonego też osobno. Commit changes.
-4. Actions → Build APK → Run workflow → main → Run workflow.
-5. Po zielonym statusie otwórz uruchomienie, pobierz artefakt BeaconHome_v1.6_PL (ZIP z APK), wypakuj i uruchom plik APK na telefonie.
-6. Jeśli krok podpisu zgłasza błąd, nie wyłączaj weryfikacji ani nie twórz nowego klucza; sprawdź zachowany sekret.
+## Struktura repozytorium i kompilacja w GitHub Actions
+- `PL/`: kompletna wersja polska.
+- `EN/`: kompletna wersja angielska.
+- `.github/workflows/`: dwa niezależne pliki kompilacji, po jednym na język.
+- Actions → Build APK PL lub Build APK EN → Run workflow.
+- Zachowaj istniejący sekret `BEACON_KEYSTORE_B64` bez zmian. Obie wersje korzystają z tego samego identyfikatora aplikacji i podpisu.
+- Po zakończeniu pobierz właściwy artefakt z APK. Gałąź migracyjna `clean-structure-v1.6` po wysłaniu zmian automatycznie uruchamia obie kompilacje.
 
 ## Nowości w 1.6
 - Bezpośredni zapis pełnego zachowanego dziennika do Pobrane/BeaconHome jako TXT, bez okna udostępniania.
@@ -44,7 +44,7 @@ Niezależna aplikacja Android do monitorowania wybranego iBeacona i wysyłania i
 ## Status i pochodzenie
 Nowa implementacja Java i nowy interfejs napisane dla BeaconHome. Nie użyto źródeł, zasobów graficznych ani README pierwotnego detektora. Narzędzia Gradle Wrapper pochodzą ze standardowego zestawu Gradle. Idea integracji z MacroDroid oraz wcześniejsze eksperymenty wywodzą się z BLE_Beacon_detector Massimo De Sabbata; pierwotne archiwum nie zawierało pliku licencji. Nie publikować wcześniejszej historii prywatnego repozytorium bez potwierdzenia praw do źródeł. Przed publicznym wydaniem założyć czyste repozytorium, wybrać licencję i przygotować osobny klucz wydania. Nazwa BeaconHome jest robocza, nie sprawdzono znaków towarowych.
 
-Testy logiki: `bash tests/run.sh` (141 asercji zaliczonych: 131 detekcji i polityki skanu, 10 dziennika). Kompilację aplikacji Android i podpis wykonuje GitHub Actions; lokalne środowisko nie posiada Android SDK. Testy na fizycznym telefonie pozostają otwarte.
+Testy logiki: `cd PL && bash tests/run.sh` (141 asercji zaliczonych: 131 detekcji i polityki skanu, 10 dziennika). Kompilację aplikacji Android i podpis wykonuje GitHub Actions; lokalne środowisko nie posiada Android SDK. Testy angielskiej wersji na fizycznym telefonie pozostają otwarte.
 
 Dokumentacja: https://developer.android.com/develop/connectivity/bluetooth/ble/background
 https://developer.android.com/reference/android/bluetooth/le/ScanSettings
