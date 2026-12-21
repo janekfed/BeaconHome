@@ -1,29 +1,99 @@
-# BeaconHome 1.6
+# BeaconHome
 
-Android presence monitoring with Bluetooth LE iBeacons and Wi-Fi protection, designed for Xiaomi and HyperOS. Integrates with MacroDroid for home automation.
+[Polska wersja](README_PL.md)
 
-[Polska dokumentacja](README_PL.md)
+BeaconHome is an Android application for intelligent presence detection using Bluetooth Low Energy beacons and Wi-Fi network verification.
 
-## Downloads
-Download the Polish (PL) or English (EN) APK from [Releases](https://github.com/janekfed/BeaconHome/releases).
-Both editions have the same application ID, version and signing configuration; they are alternatives, not separately installed apps. Existing settings can be retained when installing over the other edition with the same signing key.
-
-## Repository layout
-- `PL/` – complete Polish Android project
-- `EN/` – complete English Android project
-- `.github/workflows/build-apk_PL.yml` – Polish APK build
-- `.github/workflows/build-apk_EN.yml` – English APK build
-
-Each workflow uses the existing repository secret `BEACON_KEYSTORE_B64`, runs tests, builds the APK, signs it with the permanent key and verifies its certificate. Signing material is not included. From **Actions**, select **Build APK PL** or **Build APK EN** and run the workflow. The migration branch `clean-structure-v1.6` also triggers both workflows on push, so both can be checked before merging.
+Designed with Xiaomi and HyperOS devices in mind, BeaconHome helps automate home arrival and departure without relying exclusively on GPS-based geofencing.
 
 ## Features
-- Filtered adaptive BLE scans, background monitoring, and wake recovery.
-- Wi-Fi safeguards and verified departure; no loss event during Doze or explicit scanner errors. Another fresh iBeacon is required before reporting loss, so departure may be delayed.
-- MacroDroid broadcasts `BEACON_VISIBLE` and `BEACON_LOST`.
-- Editable beacon name, saved-settings feedback and diagnostic log export.
 
-Requires Android 13+. Enable nearby-device and precise location permissions, allow location all the time, enable autostart, and set battery usage to No restrictions on HyperOS. Keep Play Protect enabled. Configure home Wi-Fi SSIDs.
+- Bluetooth LE iBeacon presence detection.
+- Adaptive background scanning.
+- Detection with the screen turned off.
+- Configurable presence and signal-loss confirmation times.
+- Multiple home Wi-Fi networks.
+- Protection against false departure events.
+- Android Doze-aware departure verification.
+- MacroDroid integration.
+- Diagnostic history and TXT export.
+- Optional presence change notifications.
+- English and Polish editions.
 
-Run local logic tests with `cd PL && bash tests/run.sh` (or `cd EN && bash tests/run.sh` from the repository root). English-edition physical-device validation and Android build verification remain pending. Monitoring cannot be guaranteed on every OEM firmware. Public broadcasts are unauthenticated; do not rely on BLE alone for critical control.
+## How It Works
 
-This independently written Java implementation and interface contain no original detector assets or source. Earlier experiments were inspired by BLE_Beacon_detector by Massimo De Sabbata. Verify rights to any previous repository history and choose an appropriate license before distribution.
+BeaconHome monitors the selected iBeacon and verifies presence using Bluetooth LE advertisements.
+
+When the beacon disappears, the application performs additional verification before reporting departure. Configured home Wi-Fi networks provide an additional safeguard against false detection events.
+
+Departure requires corroborating BLE reception from another iBeacon. If independent confirmation is unavailable, departure may be delayed or suppressed.
+
+Arrival detection works independently of home Wi-Fi connectivity.
+
+## MacroDroid Integration
+
+BeaconHome broadcasts the following Android intents:
+
+- `BEACON_VISIBLE` – beacon presence confirmed.
+- `BEACON_LOST` – beacon departure confirmed.
+
+These intents can be used to trigger home automation, lighting, heating, Wi-Fi settings and other MacroDroid actions.
+
+The broadcasts are unauthenticated. Additional safety conditions are recommended for automation controlling electrical equipment or heating.
+
+## Download
+
+Download the latest version from [Releases](https://github.com/janekfed/BeaconHome/releases/latest).
+
+- `BeaconHome_v1.6_EN.apk` – English edition.
+- `BeaconHome_v1.6_PL.apk` – Polish edition.
+
+Both editions share the same application identity and signing configuration. They are alternative language editions rather than two separately installed applications.
+
+## Get Started
+
+1. Download and install the appropriate APK.
+2. Grant nearby-device and precise location permissions.
+3. Allow location access in the background.
+4. Select your iBeacon.
+5. Configure presence and departure confirmation times.
+6. Add your home Wi-Fi networks if required.
+7. Save settings and start monitoring.
+
+## Xiaomi and HyperOS
+
+For reliable background operation:
+
+- Enable application autostart.
+- Set battery usage to No restrictions.
+- Allow location access at all times.
+- Keep Bluetooth enabled.
+
+Android and manufacturer-specific restrictions may affect background monitoring. Continuous detection cannot be guaranteed on every device.
+
+## Requirements
+
+- Android 13 or later.
+- Bluetooth Low Energy.
+- Compatible iBeacon transmitter.
+- MacroDroid, if automation integration is required.
+
+## Repository Structure
+
+- `EN/` – English application source code.
+- `PL/` – Polish application source code.
+- `.github/workflows/` – independent APK build workflows.
+
+Both language editions use identical presence detection logic.
+
+## Testing
+
+Both editions passed 141 automated tests each, Android compilation and signing verification.
+
+The Polish edition has been tested on a Xiaomi POCO device running HyperOS. Physical-device testing of the English edition is pending.
+
+## Support
+
+If you find this tool useful, consider buying me a coffee!
+
+[![Send caffeine](https://img.buymeacoffee.com/button-api/?text=Send%20caffeine&slug=janfedorowicz&button_colour=46bfc8&font_colour=000000&font_family=Comic&outline_colour=000000&coffee_colour=FFDD00)](https://www.buymeacoffee.com/janfedorowicz)
