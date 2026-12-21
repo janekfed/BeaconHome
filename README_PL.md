@@ -20,6 +20,10 @@ Zaprojektowana z myślą o urządzeniach Xiaomi i systemie HyperOS, umożliwia a
 - Opcjonalne powiadomienia o zmianie obecności.
 - Polska i angielska edycja językowa.
 
+## Interfejs aplikacji
+
+![BeaconHome – polski interfejs](docs/screenshots/BeaconHome_PL.png)
+
 ## Jak to działa
 
 BeaconHome monitoruje wybrany nadajnik iBeacon i potwierdza obecność na podstawie odbieranych pakietów Bluetooth LE.
